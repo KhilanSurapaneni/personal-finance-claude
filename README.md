@@ -34,6 +34,21 @@ changes only a few things you explicitly ask for in your own words (approving
 a remembered fact, editing a bill, deciding whether two transactions are a
 transfer), each one logged.
 
+## Contents
+
+- [What you get](#what-you-get)
+- [Try the demo (5 minutes, no bank account)](#try-the-demo-5-minutes-no-bank-account)
+- [What it costs](#what-it-costs)
+- [Set up your own install](#set-up-your-own-install)
+  - [The setup wizard](#the-setup-wizard)
+  - [Connect Claude](#connect-claude)
+- [How it works](#how-it-works)
+- [Security](#security)
+  - [Your responsibilities as the owner](#your-responsibilities-as-the-owner)
+- [Everyday use](#everyday-use)
+- [Development](#development)
+- [Status](#status)
+
 ## What you get
 
 - **Correct "can I afford it" answers.** Transfers between your own accounts
