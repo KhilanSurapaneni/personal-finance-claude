@@ -9,6 +9,9 @@ Safety properties (CLAUDE.md §1 non-goals, §7, §15):
 - **Errors carry no payloads.** SDK exceptions are replaced with ``PlaidError``
   holding only Plaid's ``error_type``/``error_code``/``request_id``. The original
   exception (which includes the raw HTTP response) is dropped from the chain.
+- **Every call has a timeout.** A dropped connection (e.g. the laptop sleeping
+  mid-request) raises ``PlaidError(NETWORK_ERROR, TIMEOUT)`` instead of hanging
+  forever and holding the daemon's job lock.
 - Only the sync process imports this module.
 """
 
@@ -21,6 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 import plaid
+import urllib3.exceptions
 from plaid.api import plaid_api
 from plaid.model.accounts_get_request import AccountsGetRequest
 from plaid.model.country_code import CountryCode
@@ -70,6 +74,10 @@ HISTORY_DAYS = 730  # Plaid serves ~2 years; request all of it on first link
 SYNC_PAGE_SIZE = 500
 INVESTMENT_PAGE_SIZE = 500
 MAX_INVESTMENT_PAGES = 40  # 20,000 transactions: far beyond one person's 2 years
+# (connect, read) seconds for every Plaid request. Plaid answers in seconds; the
+# read allowance covers large /transactions/sync pages and slow investment pulls.
+REQUEST_TIMEOUT: tuple[float, float] = (10.0, 120.0)
+NETWORK_ERROR = "NETWORK_ERROR"
 
 _HOSTS: dict[PlaidEnv, str] = {
     PlaidEnv.SANDBOX: plaid.Environment.Sandbox,
@@ -195,6 +203,14 @@ def _plaid_error_from(exc: plaid.ApiException) -> PlaidError:
     )
 
 
+def _network_error_from(exc: BaseException) -> PlaidError:
+    timed_out = isinstance(exc, urllib3.exceptions.TimeoutError | TimeoutError) or (
+        isinstance(exc, urllib3.exceptions.MaxRetryError)
+        and isinstance(exc.reason, urllib3.exceptions.TimeoutError)
+    )
+    return PlaidError(error_type=NETWORK_ERROR, error_code="TIMEOUT" if timed_out else "CONNECTION")
+
+
 def _to_dict(obj: Any) -> dict[str, Any]:
     result: dict[str, Any] = obj.to_dict() if hasattr(obj, "to_dict") else dict(obj)
     return result
@@ -209,8 +225,10 @@ class PlaidClient:
         credentials: PlaidCredentials,
         *,
         api: plaid_api.PlaidApi | None = None,
+        timeout: tuple[float, float] = REQUEST_TIMEOUT,
     ) -> None:
         self.env = env
+        self._timeout = timeout
         if api is None:
             configuration = plaid.Configuration(
                 host=_HOSTS[env],
@@ -222,11 +240,15 @@ class PlaidClient:
             api = plaid_api.PlaidApi(plaid.ApiClient(configuration))
         self._api = api
 
-    def _call(self, fn: Callable[[Any], T], request: Any) -> T:
+    def _call(self, fn: Callable[..., T], request: Any) -> T:
         try:
-            return fn(request)
+            return fn(request, _request_timeout=self._timeout)
         except plaid.ApiException as exc:
             raise _plaid_error_from(exc) from None
+        except (urllib3.exceptions.HTTPError, OSError) as exc:
+            # Timeouts, refused or dropped connections, DNS failures. The original
+            # exception names the URL and pool; drop it like any other payload.
+            raise _network_error_from(exc) from None
 
     # ------------------------------------------------------------------ Link
 

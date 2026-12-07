@@ -11,6 +11,13 @@ settings: read its notes, then run `uv run python -m sync.cli db upgrade`.
 
 ## [Unreleased]
 
+### Fixed
+- The background sync could freeze for good if the network dropped in the
+  middle of a Plaid request (for example when the laptop went to sleep). That
+  also stopped the ledger-rules and backup jobs, which wait for the sync. Every
+  Plaid request now times out (10 s to connect, 120 s to read); the bank shows
+  a `TIMEOUT` or `CONNECTION` error, stays `ok`, and is retried on the next run.
+
 ## [0.1.0] - 2026-12-06
 
 First public release: an **alpha MVP**. It works end to end and is used

@@ -113,7 +113,7 @@ class PagedApi:
         self.offsets: list[int] = []
         self.link_requests: list[Any] = []
 
-    def investments_transactions_get(self, request: Any) -> dict[str, Any]:
+    def investments_transactions_get(self, request: Any, **_: Any) -> dict[str, Any]:
         offset = request.options.offset
         self.offsets.append(offset)
         page = [
@@ -127,7 +127,7 @@ class PagedApi:
             "total_investment_transactions": 5,
         }
 
-    def link_token_create(self, request: Any) -> dict[str, Any]:
+    def link_token_create(self, request: Any, **_: Any) -> dict[str, Any]:
         self.link_requests.append(request)
         return {"link_token": "link-sandbox-x"}
 

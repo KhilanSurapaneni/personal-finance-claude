@@ -1,8 +1,13 @@
 import json
+import socket
+import threading
+import time
 from typing import Any
 
 import plaid
 import pytest
+import urllib3
+from plaid.api import plaid_api
 from pydantic import SecretStr
 
 from common.config import PlaidEnv
@@ -10,6 +15,7 @@ from common.redact import REDACTED, redact
 from sync.plaid_client import (
     ALLOWED_PRODUCTS,
     FORBIDDEN_PRODUCTS,
+    REQUEST_TIMEOUT,
     ForbiddenProductError,
     PlaidClient,
     PlaidError,
@@ -27,10 +33,12 @@ class FakeApi:
         self.responses = responses or {}
         self.error = error
         self.calls: list[tuple[str, Any]] = []
+        self.timeouts: list[Any] = []
 
     def __getattr__(self, name: str) -> Any:
-        def call(request: Any) -> Any:
+        def call(request: Any, _request_timeout: Any = None) -> Any:
             self.calls.append((name, request))
+            self.timeouts.append(_request_timeout)
             if self.error:
                 raise self.error
             return self.responses[name]
@@ -195,3 +203,87 @@ def test_never_uses_the_billed_real_time_balance_endpoint() -> None:
 
     source = inspect.getsource(plaid_client)
     assert "accounts_balance_get" not in source and "AccountsBalanceGet" not in source
+
+
+# ---------------------------------------------------------------- timeouts
+
+
+def test_every_call_carries_the_request_timeout() -> None:
+    api = FakeApi({"accounts_get": {"accounts": []}, "item_get": {"item": {}}})
+    c = client(api)
+    c.get_accounts(SecretStr(TOKEN))
+    c.get_item(SecretStr(TOKEN))
+    assert api.timeouts == [REQUEST_TIMEOUT, REQUEST_TIMEOUT]
+    connect, read = REQUEST_TIMEOUT
+    assert 0 < connect <= 30 and 0 < read <= 300
+
+
+def test_custom_timeout_is_passed_through() -> None:
+    api = FakeApi({"accounts_get": {"accounts": []}})
+    creds = PlaidCredentials(client_id=SecretStr("cid"), secret=SecretStr("sec"))
+    PlaidClient(PlaidEnv.SANDBOX, creds, api=api, timeout=(1.0, 2.0)).get_accounts(  # type: ignore[arg-type]
+        SecretStr(TOKEN)
+    )
+    assert api.timeouts == [(1.0, 2.0)]
+
+
+_POOL = urllib3.HTTPConnectionPool("plaid.invalid")
+
+
+@pytest.mark.parametrize(
+    ("exc", "code"),
+    [
+        (
+            urllib3.exceptions.ReadTimeoutError(_POOL, "/transactions/sync", "read timed out"),
+            "TIMEOUT",
+        ),
+        (
+            urllib3.exceptions.MaxRetryError(
+                _POOL, "/item/get", urllib3.exceptions.ConnectTimeoutError("connect timed out")
+            ),
+            "TIMEOUT",
+        ),
+        (
+            urllib3.exceptions.MaxRetryError(
+                _POOL, "/item/get", urllib3.exceptions.ProtocolError("RemoteDisconnected")
+            ),
+            "CONNECTION",
+        ),
+        (urllib3.exceptions.ProtocolError("Connection aborted."), "CONNECTION"),
+        (ConnectionResetError("reset by peer"), "CONNECTION"),
+        (TimeoutError("timed out"), "TIMEOUT"),
+    ],
+)
+def test_network_failures_become_plain_plaid_errors(exc: Exception, code: str) -> None:
+    with pytest.raises(PlaidError) as info:
+        client(FakeApi(error=exc)).sync_transactions(SecretStr(TOKEN), None)
+    err = info.value
+    assert (err.error_type, err.error_code) == ("NETWORK_ERROR", code)
+    assert not err.needs_reauth and not err.item_gone
+    assert err.__cause__ is None and err.__suppress_context__
+    assert "plaid.invalid" not in str(err) and TOKEN not in str(err)
+
+
+def test_a_server_that_never_answers_times_out_instead_of_hanging() -> None:
+    """The real SDK against a socket that accepts and then stays silent."""
+    with socket.socket() as server:
+        server.bind(("127.0.0.1", 0))
+        server.listen()
+        port = server.getsockname()[1]
+        accepted: list[socket.socket] = []
+        threading.Thread(target=lambda: accepted.append(server.accept()[0]), daemon=True).start()
+
+        api = plaid_api.PlaidApi(
+            plaid.ApiClient(plaid.Configuration(host=f"http://127.0.0.1:{port}"))
+        )
+        creds = PlaidCredentials(client_id=SecretStr("cid"), secret=SecretStr("sec"))
+        c = PlaidClient(PlaidEnv.SANDBOX, creds, api=api, timeout=(2.0, 0.5))
+        started = time.monotonic()
+        try:
+            with pytest.raises(PlaidError) as info:
+                c.sync_transactions(SecretStr(TOKEN), None)
+        finally:
+            for conn in accepted:
+                conn.close()
+    assert (info.value.error_type, info.value.error_code) == ("NETWORK_ERROR", "TIMEOUT")
+    assert time.monotonic() - started < 10

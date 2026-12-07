@@ -276,6 +276,22 @@ def test_temporary_errors_keep_the_item_ok_and_clear_on_success(  # type: ignore
     assert item(factory, item_id).last_error is None
 
 
+@pytest.mark.parametrize("code", ["TIMEOUT", "CONNECTION"])
+def test_network_failure_keeps_the_item_ok_and_the_cursor(  # type: ignore[no-untyped-def]
+    factory, plaid, item_id, code
+) -> None:
+    plaid.pages = [SyncPage(added=[ptxn("t1", 4.5)], next_cursor="c1")]
+    run(factory, plaid, item_id)
+    plaid.pages = [PlaidError("NETWORK_ERROR", code)]
+    result = run(factory, plaid, item_id)
+    it = item(factory, item_id)
+    assert result.error == code
+    assert (it.status, it.last_error, it.transactions_cursor) == ("ok", code, "c1")
+    plaid.pages = [SyncPage(next_cursor="c2")]
+    assert run(factory, plaid, item_id).ok
+    assert item(factory, item_id).last_error is None
+
+
 def test_consent_expiry_recorded_from_item_get(factory, plaid, item_id) -> None:  # type: ignore[no-untyped-def]
     plaid.consent_expiration_time = "2027-05-01T00:00:00Z"
     plaid.pages = [SyncPage(next_cursor="c1")]
