@@ -80,6 +80,32 @@ for Claude Desktop. Paste that block into Claude Desktop's config
 The demo never touches real data: it runs only on `demo.db` with Plaid
 Sandbox settings, and it's rebuilt on every run so it always ends today.
 
+## What it costs
+
+Running your own install is free or close to it for most people. Typical
+costs as of December 2026 (prices change: check each service's own pricing
+page):
+
+| Piece | Needed? | Typical cost |
+|---|---|---|
+| **Plaid** (bank data) | yes | **$0** on the Trial plan: up to 10 bank connections, with Transactions and Investments included. Going past 10 means Pay-as-you-go, billed per connection per month, and the switch is one-way; see [plaid.com/pricing](https://plaid.com/pricing/) and [docs/plaid.md](docs/plaid.md). The app never calls Plaid's per-call-billed endpoints. |
+| **Claude** | yes | **$0** to try: Claude Desktop with the local server works on any plan, and the Free plan allows one custom connector (enough for this app on the phone). A paid plan (Pro, about $20/month) for heavier daily use and higher limits. |
+| **A computer to run it** | yes | **$0** on a Mac you already have (answers on the phone only while it's awake). Always on: a small VPS for about $5/month, or a mini PC or Raspberry Pi for a one-time $60-$150. |
+| **Domain name** | for Claude on the phone | About **$10-$15/year** (needed for the Cloudflare tunnel's hostname). |
+| **Cloudflare** Tunnel + Access | for Claude on the phone | **$0** (free Zero Trust plan; you are the only user). |
+| **Tailscale** | for the dashboard | **$0** (free Personal plan). |
+| **Offsite backups** | recommended on an always-on host | Usually **under $1/month** (a few hundred MB on S3-compatible storage), often free tier. |
+
+**Typical totals:** $0 to try it with Claude Desktop on your own Mac; about
+**$1/month** (the domain) to add Claude on your phone; about **$6-$7/month**
+on an always-on VPS. Add a paid Claude plan if you want one.
+
+**Time:** about an hour of setup once you have Plaid keys. Plaid's Production
+approval for real banks can take a few days, and some banks (OAuth) need
+extra steps in Plaid's dashboard. After that, upkeep is mostly
+re-authenticating a bank now and then (`sync.cli relink`) and `git pull` for
+updates.
+
 ## Set up your own install
 
 Roughly an hour, most of it waiting on sign-ups. The pieces:
