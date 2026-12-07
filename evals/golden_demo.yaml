@@ -1,0 +1,143 @@
+# Golden evals over the demo data (demo/seed.py), built fresh for the pinned day.
+# Every expected value follows from the seed's constants; the arithmetic is in
+# the comments. Random everyday spending is deliberately left out of the checks.
+# Run: uv run python -m evals.run_evals --demo
+now: "2026-12-06T10:00:00-08:00"
+
+questions:
+  # --- Accounts ---------------------------------------------------------------
+  - id: demo_accounts
+    question: Which accounts do I have, and what's in Venmo?
+    tool: get_accounts
+    checks:
+      - {path: count, expect: 5}
+      # Received 60 + 85 + 204.13 × 2 + 32.50; cashed out 60 + 408.26;
+      # paid 32.00 + 41.50 (bank-funded payments still leave the wallet)
+      - {path: "accounts[name=Venmo].current_usd", expect: 44.00}
+      - {path: "accounts[name=Riverside Rewards Card].limit_usd", expect: 8000.00}
+      - {path: "accounts[name=Riverside Rewards Card].balance_meaning", expect: amount owed}
+      - {path: data_quality, expect: []}
+
+  - id: demo_month_to_date
+    question: How much have I earned so far this month?
+    tool: get_overview
+    checks:
+      - {path: balances.accounts_counted, expect: 5}
+      - {path: month_to_date.income_usd, expect: 2840.00}  # one paycheck (Dec 4), after the raise
+      - {path: month_to_date.possible_reimbursements_usd, expect: 0.00}
+      - {path: month_to_date.pending_transactions, expect: 1}  # yesterday's taqueria charge
+      - {path: month_to_date.invested_usd, expect: 0.00}  # the contribution is on the 26th
+
+  # --- Subscriptions ------------------------------------------------------------
+  - id: demo_subscription_changes
+    question: Did any of my subscriptions change?
+    tool: recurring_charges
+    checks:
+      - {path: "changes[change=price_up].previous_usd", expect: 11.99}
+      - {path: "changes[change=price_up].amount_usd", expect: 13.49}
+      - {path: "changes[change=price_up].date", expect: "2026-11-09"}
+      - {path: "changes[change=new].amount_usd", expect: 29.00}
+      - {path: "changes[change=new].date", expect: "2026-10-15"}  # gym: Oct 15 and Nov 15
+      - {path: "changes[change=stopped].amount_usd", expect: 10.99}
+      - {path: "changes[change=stopped].date", expect: "2026-10-03"}  # last charge 60+ days ago
+      - {path: "charges[amount_usd=1887.5].months_seen", expect: 24}  # rent 1,850 then 1,925
+
+  # --- Transfers ----------------------------------------------------------------
+  - id: demo_review_queue
+    question: Which transfers should I look at?
+    tool: transfer_review_queue
+    checks:
+      - {path: total, expect: 3}
+      - {path: counts.one_sided, expect: 2}  # card payment with no bank side; early Venmo cash-out
+      - {path: counts.possible_pair, expect: 1}
+      - {path: "items[kind=possible_pair].out.amount_usd", expect: 425.00}  # check 1043 / deposit
+
+  - id: demo_trip_paybacks
+    question: Did my friends pay me back for the trip?
+    tool: search_transactions
+    args: {start: "2026-04-01", end: "2026-04-30", account_id: 4}
+    checks:
+      - {path: totals.matches, expect: 2}
+      - {path: totals.possible_reimbursements_usd, expect: 408.26}  # 2 × 204.13
+      - {path: totals.net_spend_usd, expect: 0.00}
+
+  - id: demo_venmo_cashout
+    question: Is the Venmo cash-out after the trip a transfer?
+    tool: search_transactions
+    args: {start: "2026-04-01", end: "2026-04-30", query: "VENMO CASHOUT", include_transfers: true}
+    checks:
+      - {path: "transactions[0].kind", expect: transfer}
+      - {path: "transactions[0].transfer.rule", expect: p2p}
+      - {path: "transactions[0].amount_usd", expect: 408.26}
+
+  - id: demo_venmo_funding
+    question: Are the bank debits that paid for Venmo payments counted as spending?
+    tool: search_transactions
+    args: {start: "2026-01-01", end: "2026-12-06", query: "VENMO PAYMENT", include_transfers: true}
+    checks:
+      - {path: totals.matches, expect: 2}
+      - {path: totals.net_spend_usd, expect: 0.00}  # the Venmo payments themselves are the spend
+      - {path: "transactions[0].transfer.rule", expect: p2p_funding}
+
+  - id: demo_card_payments
+    question: Are my card payments counted as spending?
+    tool: search_transactions
+    args: {start: "2026-11-01", end: "2026-11-30", query: "RIVERSIDE CARD", include_transfers: true}
+    checks:
+      - {path: totals.matches, expect: 1}
+      - {path: totals.net_spend_usd, expect: 0.00}
+      - {path: "transactions[0].transfer.rule", expect: card_payment}
+
+  - id: demo_tuition
+    question: How much tuition did I pay this year?
+    tool: search_transactions
+    args: {start: "2026-01-01", end: "2026-12-31", query: "STATE UNIVERSITY"}
+    checks:
+      - {path: totals.matches, expect: 2}  # Jan 8 and Aug 20
+      - {path: totals.net_spend_usd, expect: 7950.00}  # 2 × 3,975
+
+  - id: demo_contribution
+    question: How much did I put into my brokerage in November?
+    tool: search_transactions
+    args: {start: "2026-11-01", end: "2026-11-30", query: "FID BKG"}
+    checks:
+      - {path: "transactions[0].kind", expect: investment}
+      - {path: "transactions[0].amount_usd", expect: 400.00}
+      - {path: totals.net_spend_usd, expect: 0.00}
+
+  # --- Investments --------------------------------------------------------------
+  - id: demo_holdings
+    question: How are my investments doing?
+    tool: get_holdings
+    checks:
+      - {path: cost_basis_usd, expect: 9200.00}  # 23 monthly contributions (Jan 2025 – Nov 2026) × 400
+      - {path: activity_last_12_months.money_added_usd, expect: 4800.00}  # 12 × 400
+      - {path: activity_last_12_months.bought_usd, expect: 4800.00}  # dividends swept to cash aren't buys
+      - {path: positions_total, expect: 3}
+
+  # --- Plan ---------------------------------------------------------------------
+  - id: demo_upcoming
+    question: What's coming up in the next month?
+    tool: upcoming_obligations
+    args: {days: 30}
+    checks:
+      - {path: next_income.date, expect: "2026-12-18"}  # every other Friday from Dec 4
+      - {path: next_income.amount_usd, expect: 2840.00}
+      - {path: "items[type=rent].amount_usd", expect: 1925.00}
+      - {path: cards_without_a_due_date, expect: []}
+
+  - id: demo_profile
+    question: What do you know about me?
+    tool: get_profile
+    checks:
+      - {path: "facts[subject=safety_floor].approved_by", expect: owner}
+      - {path: pending_review, expect: 2}  # emergency fund goal and laptop: not approved
+      - {path: "pending_proposals[subject=laptop].event_date", expect: "2026-12-31"}
+
+  - id: demo_afford_laptop
+    question: Can I afford a $1,400 laptop at the end of the month?
+    tool: forecast_cash
+    args: {days: 60, planned_purchase_usd: 1400, purchase_date: "2026-12-31"}
+    checks:
+      - {path: safety_floor.usd, expect: 5000.00}
+      - {path: purchase.stays_above_floor, expect: true}

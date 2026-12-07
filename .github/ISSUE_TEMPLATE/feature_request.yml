@@ -1,0 +1,26 @@
+name: Feature request
+description: An idea for something the app could do.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This is a single-user, self-hosted app that never moves money. Ideas that need a shared/hosted service,
+        payments or transfers, or per-transaction AI categorization are out of scope (see the README and CLAUDE.md §1).
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you're trying to do
+      description: The question you want answered or the task you want to do, and why the app can't today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: Your idea
+      description: How it could work. Mention which parts it touches (sync, Claude tools, dashboard) if you know.
+  - type: textarea
+    id: bank
+    attributes:
+      label: Bank-specific?
+      description: If this is about how a particular bank or wallet describes transactions, give an invented example of the description text. Often this is a ledger rules change (CONTRIBUTING.md).

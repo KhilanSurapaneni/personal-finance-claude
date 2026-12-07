@@ -1,0 +1,92 @@
+[project]
+name = "personal-finance"
+version = "0.1.0"
+description = "Single-user personal finance sync (Plaid) + MCP server for Claude"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Private :: Do Not Upload",
+]
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic>=1.20.1",
+    "apscheduler>=3.11.3",
+    "fastapi>=0.165.0",
+    "keyring>=25.7.0",
+    "mcp>=2.3.0",
+    "plaid-python>=47.0.0",
+    "pydantic-settings>=2.16.3",
+    "pyjwt[crypto]>=2.15.1",
+    "pyyaml>=6.0.4",
+    "sqlalchemy>=2.1.9",
+    "typer>=0.29.3",
+    "uvicorn>=0.55.0",
+]
+
+[tool.uv]
+package = false
+
+# ---------------------------------------------------------------- ruff
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["db/migrations/versions"]
+force-exclude = true  # honor excludes when pre-commit passes explicit paths
+
+[tool.ruff.lint]
+select = [
+  "E", "W", "F", "I", "B", "UP", "SIM", "RUF",
+  "S",    # bandit (security)
+  "DTZ",  # naive datetimes
+  "BLE",  # blind except
+  "T20",  # print statements
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106"]
+"evals/**" = ["T20"]
+"**/cli.py" = ["T20"]
+"demo/__main__.py" = ["T20"]
+"demo/seed.py" = ["S311"]  # a fixed seed on purpose: the demo is reproducible, not secret
+# Repo tools: print reports and call git with fixed arguments.
+"scripts/**" = ["T20", "S603", "S607"]
+"tests/unit/test_scan_personal.py" = ["S603", "S607"]
+
+# ---------------------------------------------------------------- mypy
+[tool.mypy]
+python_version = "3.12"
+strict = true
+warn_unreachable = true
+files = ["db", "sync", "mcp_server", "api", "common", "evals", "scripts", "demo"]
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["plaid", "plaid.*", "apscheduler.*"]  # no type information shipped
+ignore_missing_imports = true
+
+# ---------------------------------------------------------------- pytest
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers -m 'not integration'"
+markers = [
+  "integration: hits Plaid Sandbox; needs Sandbox keys (run with -m integration)",
+]
+
+[tool.coverage.run]
+source = ["db", "sync", "mcp_server", "api", "common"]
+branch = true
+
+[dependency-groups]
+dev = [
+    "detect-secrets>=1.5.0",
+    "httpx>=0.28",
+    "mypy>=2.4.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "types-pyyaml>=6.0.12.20261122",
+]

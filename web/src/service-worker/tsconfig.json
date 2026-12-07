@@ -1,0 +1,9 @@
+{
+	"extends": "$app/tsconfig/service-worker",
+	"include": ["./**/*.ts", "../lib/offline.ts", "../lib/offline-cache.ts"],
+	"compilerOptions": {
+		"strict": true,
+		"noUncheckedIndexedAccess": true,
+		"noEmit": true
+	}
+}

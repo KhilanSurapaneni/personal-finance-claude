@@ -1,0 +1,21 @@
+# Allow-list: the image gets source code only. Never .env, databases, backups,
+# secrets files, CLAUDE.local.md or anything else from the working folder.
+*
+!pyproject.toml
+!uv.lock
+!alembic.ini
+!ledger_rules.example.toml
+!common/
+!db/
+!sync/
+!mcp_server/
+!api/
+!web/
+web/node_modules/
+web/build/
+web/.svelte-kit/
+**/__pycache__/
+**/*.db
+**/*.db-*
+**/.env
+**/secrets*.json

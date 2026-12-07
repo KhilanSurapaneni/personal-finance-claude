@@ -1,0 +1,185 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 850" width="1240" height="850" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <title>Personal finance app: architecture</title>
+  <desc>Banks connect through Plaid to a sync service, which keeps Plaid secrets in a secret store (Keychain or encrypted file) and writes a SQLite ledger. An MCP server reads the ledger and answers questions from Claude, locally over stdio or from the Claude cloud and phone app through a Cloudflare Tunnel.</desc>
+
+  <defs>
+    <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+    </marker>
+    <style>
+      .h    { font-size: 15px; font-weight: 700; fill: #0f172a; }
+      .sub  { font-size: 11.5px; fill: #64748b; }
+      .t    { font-size: 12.5px; fill: #1e293b; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; fill: #1e293b; }
+      .lbl  { font-size: 11px; fill: #334155; }
+      .box  { fill: #ffffff; stroke: #94a3b8; stroke-width: 1.5; }
+      .ext  { fill: #f1f5f9; stroke: #94a3b8; stroke-width: 1.5; }
+      .line { stroke: #475569; stroke-width: 1.6; fill: none; }
+      .step { fill: #0f172a; }
+      .stepn{ font-size: 11px; font-weight: 700; fill: #ffffff; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="1240" height="850" fill="#ffffff"/>
+  <text x="30" y="36" font-size="22" font-weight="700" fill="#0f172a">Personal Finance + Claude: architecture</text>
+  <text x="30" y="58" class="sub">A private, single-user system that lets Claude answer questions about your money. It can read balances and transactions; it can never move money.</text>
+
+  <!-- ================= Outside world: banks + Plaid ================= -->
+  <rect x="30" y="100" width="200" height="232" rx="10" class="ext"/>
+  <text x="46" y="126" class="h">Your banks &amp; cards</text>
+  <text x="46" y="152" class="t">Checking · savings</text>
+  <text x="46" y="172" class="t">Credit cards</text>
+  <text x="46" y="192" class="t">Venmo · PayPal</text>
+  <text x="46" y="212" class="t">Brokerages</text>
+  <text x="46" y="232" class="t">(CSV import where</text>
+  <text x="46" y="252" class="t">Plaid can't connect)</text>
+  <text x="46" y="290" class="sub">You approve access once</text>
+  <text x="46" y="306" class="sub">by logging in through Plaid</text>
+
+  <line x1="130" y1="334" x2="130" y2="398" class="line" marker-end="url(#arr)"/>
+  <text x="138" y="370" class="lbl">account data</text>
+
+  <rect x="30" y="400" width="200" height="104" rx="10" class="ext"/>
+  <text x="46" y="427" class="h">Plaid</text>
+  <text x="46" y="449" class="t">One API in front of</text>
+  <text x="46" y="467" class="t">all your institutions</text>
+  <text x="46" y="489" class="sub">transactions · balances · holdings</text>
+
+  <!-- Plaid <-> sync -->
+  <path d="M232,452 C258,452 262,300 292,300" class="line" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <circle cx="246" cy="372" r="10" class="step"/><text x="246" y="376" text-anchor="middle" class="stepn">1</text>
+
+  <!-- ================= Host boundary ================= -->
+  <rect x="262" y="84" width="774" height="600" rx="14" fill="#f8fafc" stroke="#64748b" stroke-width="1.5" stroke-dasharray="8 5"/>
+  <text x="280" y="106" class="h">Your machine</text>
+  <text x="392" y="106" class="sub">a computer you control (laptop or an always-on box), running each part as its own service</text>
+
+  <!-- Secrets zone -->
+  <rect x="280" y="122" width="250" height="544" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="1.4" stroke-dasharray="5 4"/>
+  <text x="294" y="142" font-size="11" font-weight="700" fill="#b91c1c">SECRETS ZONE · Plaid keys live only here</text>
+
+  <!-- sync -->
+  <rect x="294" y="154" width="222" height="330" rx="10" class="box"/>
+  <text x="310" y="180" class="h">Sync service</text>
+  <text x="310" y="198" class="sub">collects and cleans your data</text>
+  <text x="310" y="228" class="t">• Account linking page</text>
+  <text x="322" y="245" class="sub">private, only on this machine</text>
+  <text x="310" y="270" class="t">• Pulls new transactions</text>
+  <text x="322" y="287" class="sub">and balances on a schedule</text>
+  <text x="310" y="312" class="t">• Spots transfers</text>
+  <text x="322" y="329" class="sub">paying your card from checking</text>
+  <text x="322" y="345" class="sub">is not spending</text>
+  <text x="310" y="370" class="t">• Sorts into big categories</text>
+  <text x="322" y="387" class="sub">rent, tuition, travel, income…</text>
+  <text x="310" y="412" class="t">• Records a daily balance</text>
+  <text x="310" y="452" class="lbl">Never asks Plaid for anything</text>
+  <text x="310" y="467" class="lbl">that could move money</text>
+
+  <!-- Keychain -->
+  <rect x="294" y="546" width="222" height="104" rx="10" class="box"/>
+  <text x="310" y="572" class="h">Secret store</text>
+  <text x="310" y="594" class="t">Plaid keys and the access</text>
+  <text x="310" y="612" class="t">token for each bank login</text>
+  <text x="310" y="636" class="sub">never in the database or logs</text>
+
+  <line x1="405" y1="486" x2="405" y2="544" class="line" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <text x="413" y="519" class="lbl">keys</text>
+
+  <!-- Database -->
+  <path d="M556,176 v330 a85,18 0 0 0 170,0 v-330" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.6"/>
+  <ellipse cx="641" cy="176" rx="85" ry="18" fill="#dbeafe" stroke="#3b82f6" stroke-width="1.6"/>
+  <text x="641" y="181" text-anchor="middle" class="h">Ledger database</text>
+  <text x="641" y="214" text-anchor="middle" class="sub">one SQLite file</text>
+  <text x="572" y="248" class="t" font-weight="600">Stores</text>
+  <text x="572" y="267" class="t">institutions &amp; accounts</text>
+  <text x="572" y="285" class="t">transactions</text>
+  <text x="572" y="303" class="t">transfer links</text>
+  <text x="572" y="321" class="t">category rules</text>
+  <text x="572" y="339" class="t">daily balances</text>
+  <text x="572" y="357" class="t">sync history</text>
+  <text x="572" y="390" class="t" font-weight="600">Shared views</text>
+  <text x="572" y="409" class="t">clean ledger</text>
+  <text x="572" y="427" class="t">monthly cash flow</text>
+  <text x="572" y="445" class="t">net worth over time</text>
+  <text x="572" y="463" class="t">recurring charges</text>
+  <text x="641" y="550" text-anchor="middle" class="sub">amounts in whole cents</text>
+
+  <line x1="518" y1="300" x2="554" y2="300" class="line" marker-end="url(#arr)"/>
+  <text x="520" y="290" class="lbl">writes</text>
+  <circle cx="536" cy="318" r="10" class="step"/><text x="536" y="322" text-anchor="middle" class="stepn">2</text>
+
+  <!-- MCP server -->
+  <rect x="796" y="154" width="222" height="380" rx="10" class="box"/>
+  <text x="812" y="180" class="h">MCP server</text>
+  <text x="812" y="198" class="sub">answers Claude's questions</text>
+  <text x="812" y="228" class="t" font-weight="600">Tools Claude can call</text>
+  <text x="820" y="247" class="mono">get_overview</text>
+  <text x="820" y="263" class="mono">get_accounts</text>
+  <text x="820" y="279" class="mono">search_transactions</text>
+  <text x="820" y="295" class="mono">cash_flow</text>
+  <text x="820" y="311" class="mono">recurring_charges</text>
+  <text x="820" y="327" class="mono">net_worth_history</text>
+  <text x="820" y="345" class="sub">+ forecasting, investments, and</text>
+  <text x="820" y="360" class="sub">facts you ask it to remember</text>
+  <text x="812" y="390" class="t">• Does the math itself and</text>
+  <text x="824" y="406" class="t">returns finished numbers</text>
+  <text x="812" y="430" class="t">• Read-only on transactions</text>
+  <text x="812" y="454" class="t">• No access to Plaid or its keys</text>
+  <text x="812" y="478" class="t">• Marks merchant names and</text>
+  <text x="824" y="494" class="t">memos as untrusted text</text>
+  <text x="812" y="518" class="t">• Logs every request</text>
+
+  <line x1="728" y1="330" x2="794" y2="330" class="line" marker-end="url(#arr)"/>
+  <text x="740" y="318" class="lbl">reads only</text>
+  <circle cx="761" cy="348" r="10" class="step"/><text x="761" y="352" text-anchor="middle" class="stepn">3</text>
+
+  <!-- Tunnel -->
+  <rect x="796" y="580" width="222" height="86" rx="10" class="box"/>
+  <text x="812" y="606" class="h">Cloudflare Tunnel</text>
+  <text x="812" y="627" class="t">the only public entry point</text>
+  <text x="812" y="648" class="sub">passes through only MCP requests</text>
+
+  <line x1="907" y1="578" x2="907" y2="536" class="line" marker-end="url(#arr)"/>
+
+  <!-- ================= Claude side ================= -->
+  <rect x="1060" y="200" width="160" height="110" rx="10" class="ext"/>
+  <text x="1076" y="226" class="h">Claude Desktop</text>
+  <text x="1076" y="246" class="sub">on the same machine</text>
+  <text x="1076" y="272" class="t">talks to the MCP</text>
+  <text x="1076" y="290" class="t">server directly</text>
+
+  <line x1="1020" y1="255" x2="1058" y2="255" class="line" marker-start="url(#arr)" marker-end="url(#arr)"/>
+  <circle cx="1039" cy="275" r="10" class="step"/><text x="1039" y="279" text-anchor="middle" class="stepn">4</text>
+
+  <rect x="1060" y="470" width="160" height="110" rx="10" class="ext"/>
+  <text x="1076" y="496" class="h">Claude</text>
+  <text x="1076" y="516" class="sub">Anthropic's cloud</text>
+  <text x="1076" y="542" class="t">connects by HTTPS</text>
+  <text x="1076" y="560" class="t">after Cloudflare sign-in</text>
+
+  <path d="M1058,560 C1040,560 1040,623 1020,623" class="line" marker-end="url(#arr)"/>
+  <circle cx="1039" cy="600" r="10" class="step"/><text x="1039" y="604" text-anchor="middle" class="stepn">4</text>
+
+  <rect x="1060" y="660" width="160" height="70" rx="10" class="ext"/>
+  <text x="1076" y="686" class="h">Your phone</text>
+  <text x="1076" y="708" class="t">Claude app</text>
+
+  <line x1="1140" y1="658" x2="1140" y2="582" class="line" marker-end="url(#arr)"/>
+
+  <!-- ================= Footer ================= -->
+  <rect x="30" y="706" width="1006" height="126" rx="10" fill="#f8fafc" stroke="#cbd5e1"/>
+  <text x="46" y="730" class="h" font-size="13">How it works</text>
+  <circle cx="54" cy="750" r="8" class="step"/><text x="54" y="754" text-anchor="middle" class="stepn" font-size="10">1</text>
+  <text x="68" y="754" class="t">Sync pulls new data from Plaid</text>
+  <circle cx="54" cy="772" r="8" class="step"/><text x="54" y="776" text-anchor="middle" class="stepn" font-size="10">2</text>
+  <text x="68" y="776" class="t">It cleans the data and saves it to the ledger</text>
+  <circle cx="54" cy="794" r="8" class="step"/><text x="54" y="798" text-anchor="middle" class="stepn" font-size="10">3</text>
+  <text x="68" y="798" class="t">MCP server reads the ledger and computes answers</text>
+  <circle cx="54" cy="816" r="8" class="step"/><text x="54" y="820" text-anchor="middle" class="stepn" font-size="10">4</text>
+  <text x="68" y="820" class="t">Claude asks questions and explains the answers</text>
+
+  <text x="660" y="730" class="h" font-size="13">Key rules</text>
+  <text x="660" y="754" class="t">• Only the sync service ever talks to Plaid</text>
+  <text x="660" y="776" class="t">• Claude edits only what you ask it to</text>
+  <text x="660" y="798" class="t">• Nothing can move money: no transfers or trades</text>
+</svg>

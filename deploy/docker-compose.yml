@@ -1,0 +1,163 @@
+# Docker path (CLAUDE.md §2 Phase 6a, §12). Same app as the macOS launchd jobs,
+# for any host: a VPS, a mini PC, a Raspberry Pi, or a Mac with Docker.
+#
+# Run from the repo root (docs/docker.md has the full setup):
+#   docker compose --env-file .env -f deploy/docker-compose.yml up -d --build
+#   docker compose --env-file .env -f deploy/docker-compose.yml --profile dashboard up -d
+#
+# Network rules (CLAUDE.md §7.2, §13.2): nothing publishes a port on the host.
+# - cloudflared shares mcp's network namespace and reaches it on 127.0.0.1:8765,
+#   exactly like on macOS; the tunnel forwards /mcp only.
+# - api (the dashboard) runs inside the tailscale container's namespace, so only
+#   the owner's tailnet can reach it (tailscale serve, never Funnel).
+# - Both servers still listen on 127.0.0.1 only.
+#
+# Everything that matters lives in one folder on the host (FINANCE_DATA,
+# default ./data next to the repo): finance.db, backups/, secrets.enc.json.
+# Moving hosts = copy that folder (+ your age key), then `up -d` again.
+
+x-app: &app
+  image: personal-finance:${FINANCE_IMAGE_TAG:-local}
+  build:
+    context: ..
+    dockerfile: deploy/Dockerfile
+  # Run as the owner of the data folder: FINANCE_UID=$(id -u) FINANCE_GID=$(id -g)
+  user: "${FINANCE_UID:-10001}:${FINANCE_GID:-10001}"
+  env_file:
+    - path: ../.env
+      required: false  # settings may also come from the shell
+  environment: &app-env
+    DATABASE_URL: sqlite:////data/${FINANCE_DB_FILE:-finance.db}
+    # Only sync reads secrets; the others get an inert setting and no key.
+    SECRETS_BACKEND: keyring  # pragma: allowlist secret
+    SECRETS_FILE: ""
+    # Your own ledger rules: put the file in the data folder and set
+    # LEDGER_RULES_FILE_IN_CONTAINER=/data/ledger_rules.toml
+    LEDGER_RULES_FILE: ${LEDGER_RULES_FILE_IN_CONTAINER:-}
+  volumes:
+    - ${FINANCE_DATA:-../data}:/data
+  read_only: true
+  tmpfs:
+    - /tmp:size=64m
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  # Plaid sync every 30 minutes, ledger rules, nightly backups. The only service
+  # that reads Plaid secrets (the age key is mounted here and nowhere else).
+  sync:
+    <<: *app
+    command: ["python", "-m", "sync.cli", "daemon"]
+    environment:
+      <<: *app-env
+      SECRETS_BACKEND: file  # pragma: allowlist secret
+      SECRETS_FILE: /data/${FINANCE_SECRETS_FILE:-secrets.enc.json}
+      SOPS_AGE_KEY_FILE: /run/age/keys.txt
+    volumes:
+      - ${FINANCE_DATA:-../data}:/data
+      # Your age private key (decrypts the secrets file). Must exist: Docker
+      # refuses to start rather than create an empty folder in its place.
+      - type: bind
+        source: ${SOPS_AGE_KEY_FILE_HOST:-${HOME}/.config/sops/age/keys.txt}
+        target: /run/age/keys.txt
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      # Healthy once the daemon has migrated the database and built the views.
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          from common.config import get_settings;
+          from db.migrate import is_at_head, check_views;
+          u = get_settings().database_url;
+          raise SystemExit(0 if is_at_head(u) and check_views(u) else 1)
+      interval: 60s
+      timeout: 20s
+      start_period: 60s
+      retries: 3
+
+  # Claude's MCP server (Streamable HTTP at /mcp, Cloudflare Access required).
+  # No Plaid secrets: it gets no age key and never imports sync.
+  mcp:
+    <<: *app
+    command: ["python", "-m", "mcp_server", "--http", "--port", "8765"]
+    depends_on:
+      sync: {condition: service_healthy}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import socket; socket.create_connection(('127.0.0.1', 8765), 3).close()"
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+
+  # The only way in from outside: forwards https://<MCP_PUBLIC_HOST>/mcp to mcp.
+  cloudflared:
+    image: cloudflare/cloudflared:2026.12.0
+    command:
+      - tunnel
+      - --no-autoupdate
+      - --config
+      - /etc/cloudflared/${CLOUDFLARED_CONFIG_NAME:-config.yml}
+      - run
+    network_mode: "service:mcp"
+    volumes:
+      - ${CLOUDFLARED_DIR:-${HOME}/.cloudflared}:/etc/cloudflared:ro
+    depends_on:
+      mcp: {condition: service_healthy, restart: true}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  # Optional: the dashboard over Tailscale (`--profile dashboard`).
+  tailscale:
+    profiles: [dashboard]
+    image: tailscale/tailscale:v1.106.4
+    hostname: ${TS_HOSTNAME:-finance}
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY:-}
+      TS_HOSTNAME: ${TS_HOSTNAME:-finance}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_USERSPACE: "true"
+      TS_SERVE_CONFIG: /config/serve.json
+    volumes:
+      - ${FINANCE_DATA:-../data}/tailscale:/var/lib/tailscale
+      - ./tailscale/serve.json:/config/serve.json:ro
+    # Userspace networking (TS_USERSPACE): no NET_ADMIN or /dev/net/tun needed.
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
+  api:
+    <<: *app
+    profiles: [dashboard]
+    command: ["python", "-m", "api", "--port", "8766"]
+    network_mode: "service:tailscale"
+    depends_on:
+      sync: {condition: service_healthy}
+      tailscale: {condition: service_started, restart: true}
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8766/api/health', timeout=5)"
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3

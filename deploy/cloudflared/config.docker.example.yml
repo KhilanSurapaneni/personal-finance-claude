@@ -1,0 +1,18 @@
+# Cloudflare Tunnel config for the Docker path (deploy/docker-compose.yml).
+# Copy to <CLOUDFLARED_DIR>/config.yml (default ~/.cloudflared/config.yml on the
+# Docker host) and replace the placeholders. That folder is mounted read-only at
+# /etc/cloudflared, so the credentials path below is the path *inside* the
+# container. Never commit the real file or the tunnel's credentials JSON.
+#
+# cloudflared shares the mcp container's network, so the MCP server is at
+# 127.0.0.1:8765 exactly as on macOS. Only /mcp is forwarded; everything else
+# gets a 404 from Cloudflare.
+
+tunnel: <tunnel-id>
+credentials-file: /etc/cloudflared/<tunnel-id>.json
+
+ingress:
+  - hostname: mcp.example.com
+    path: ^/mcp/?$
+    service: http://127.0.0.1:8765
+  - service: http_status:404

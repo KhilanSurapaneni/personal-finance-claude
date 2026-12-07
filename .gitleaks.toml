@@ -1,0 +1,25 @@
+# gitleaks settings (Phase 6a, chunk 39). Built-in rules plus a few of our own.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "plaid-access-token"
+description = "Plaid production/development access token (they live in the secret store; sandbox ones in tests are fake)"
+regex = '''access-(development|production)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'''
+keywords = ["access-development", "access-production"]
+
+[[rules]]
+id = "plaid-secret"
+description = "Plaid client secret assigned in code or config"
+regex = '''(?i)plaid[_-]?secret\s*[:=]\s*['"]?[0-9a-f]{30}['"]?'''
+keywords = ["plaid_secret", "plaid-secret", "plaidsecret"]
+
+[[rules]]
+id = "cloudflare-access-jwt"
+description = "A Cloudflare Access JWT pasted into a file"
+regex = '''eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'''
+keywords = ["eyj"]
+
+[allowlist]
+description = "Lockfiles and the detect-secrets baseline hold hashes, not secrets"
+paths = ['''uv\.lock''', '''web/pnpm-lock\.yaml''', '''\.secrets\.baseline''']

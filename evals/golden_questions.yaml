@@ -1,0 +1,295 @@
+# Golden evals over the fake ledger in evals/fixture.py (checked in, runs in CI).
+# Every expected value is worked out by hand from fixture.py's transaction list;
+# the arithmetic is in the comments. Run: uv run python -m evals.run_evals
+now: "2026-11-20T10:00:00-08:00"
+
+questions:
+  # --- Net worth & balances ---------------------------------------------------
+  - id: net_worth_now
+    question: What's my net worth?
+    tool: get_overview
+    checks:
+      # cash 6,100 + 11,000 + 0 (Venmo) − card 125.49 + Fidelity 540
+      - {path: balances.net_worth_usd, expect: 17514.51}
+      - {path: balances.cash_usd, expect: 17100.00}
+      - {path: balances.credit_owed_usd, expect: 125.49}
+      - {path: balances.invested_usd, expect: 540.00}
+      - {path: balances.accounts_counted, expect: 5}
+      - {path: data_quality, expect: []}
+
+  - id: checking_balance
+    question: How much is in my checking account?
+    tool: get_accounts
+    checks:
+      - {path: "accounts[name=Checking].current_usd", expect: 6100.00}
+      - {path: "accounts[name=Rewards Card].balance_meaning", expect: amount owed}
+
+  - id: net_worth_trend
+    question: How has my net worth changed over the last few months?
+    tool: net_worth_history
+    args: {months: 3}
+    checks:
+      - {path: "series[month=2026-09].net_worth_usd", expect: 15500.00}
+      - {path: "series[month=2026-10].net_worth_usd", expect: 16720.00}
+      - {path: change_usd, expect: 2014.51}  # 17,514.51 − 15,500
+
+  # --- This month ---------------------------------------------------------------
+  - id: mtd_spend_income
+    question: How much have I spent and earned so far this month?
+    tool: get_overview
+    checks:
+      # rent 1,500 + Netflix 15.49 + Nopa 90 + pending Lyft 20. Card payment
+      # and Venmo cash-out are transfers; Sam's $45 is reported, not netted.
+      - {path: month_to_date.net_spend_usd, expect: 1625.49}
+      - {path: month_to_date.income_usd, expect: 3000.00}  # payroll only
+      - {path: month_to_date.possible_reimbursements_usd, expect: 45.00}
+      - {path: month_to_date.pending_transactions, expect: 1}
+
+  # --- Cash flow by month -----------------------------------------------------
+  - id: sep_cash_flow
+    question: What did I earn, spend and invest in September?
+    tool: cash_flow
+    args: {months: 3}
+    checks:
+      # rent 1,500 + Trader Joe's 80 + Netflix 15.49; card payment excluded
+      - {path: "months[month=2026-09].net_spend_usd", expect: 1595.49}
+      - {path: "months[month=2026-09].income_usd", expect: 3000.00}
+      # Fidelity contribution counted once, on the cash side
+      - {path: "months[month=2026-09].invested_usd", expect: 500.00}
+
+  - id: oct_cash_flow
+    question: What did I spend in October?
+    tool: cash_flow
+    args: {months: 3}
+    checks:
+      # rent 1,500 + flight 420 − refund 120 + Netflix 15.49 + Zelle to Jordan
+      # 120 + Apple Card payment (unlinked card) 60. Savings move and card
+      # payment excluded.
+      - {path: "months[month=2026-10].net_spend_usd", expect: 1995.49}
+      # payroll 3,000 + Zelle from Pat 200 (one-sided money in = income)
+      - {path: "months[month=2026-10].income_usd", expect: 3200.00}
+
+  - id: three_month_totals
+    question: What's my average monthly spending?
+    tool: cash_flow
+    args: {months: 3}
+    checks:
+      - {path: totals.income_usd, expect: 9200.00}
+      - {path: totals.net_spend_usd, expect: 5216.47}
+      - {path: totals.avg_monthly_spend_full_months_usd, expect: 1795.49}  # (Sep + Oct) / 2
+      - {path: "months[month=2026-11].partial", expect: true}
+
+  # --- Where money goes -------------------------------------------------------
+  - id: oct_by_category
+    question: Where did my money go in October?
+    tool: spending_by_category
+    args: {start: "2026-10-01", end: "2026-10-31"}
+    checks:
+      - {path: total_net_spend_usd, expect: 1995.49}
+      - {path: "categories[0].plaid_category", expect: RENT_AND_UTILITIES}
+      - {path: "categories[plaid_category=TRAVEL].net_spend_usd", expect: 300.00}
+      - {path: "categories[plaid_category=TRAVEL].refunds", expect: 1}
+
+  - id: subscriptions
+    question: What subscriptions and recurring bills do I have?
+    tool: recurring_charges
+    checks:
+      - {path: count, expect: 2}  # rent and Netflix (3 months each)
+      - {path: monthly_total_usd, expect: 1515.49}
+      - {path: annualized_usd, expect: 18185.88}
+      - {path: "charges[amount_usd=15.49].next_expected_date", expect: "2026-12-07"}
+
+  # --- Transfer rules (two-sides) ---------------------------------------------
+  - id: transfers_hidden_by_default
+    question: Show my October transactions.
+    tool: search_transactions
+    args: {start: "2026-10-01", end: "2026-10-31", limit: 50}
+    checks:
+      - {path: totals.matches, expect: 8}
+      - {path: totals.net_spend_usd, expect: 1995.49}
+      - {path: totals.unconfirmed_transfers, expect: 0}
+
+  - id: transfers_included
+    question: Show all October activity including moves between my accounts.
+    tool: search_transactions
+    args: {start: "2026-10-01", end: "2026-10-31", include_transfers: true}
+    checks:
+      # + card payment pair and savings move pair; spend unchanged
+      - {path: totals.matches, expect: 12}
+      - {path: totals.net_spend_usd, expect: 1995.49}
+
+  - id: refund_not_a_card_payment
+    question: Did the airline refund me?
+    tool: search_transactions
+    args: {start: "2026-10-18", end: "2026-10-18", query: "ALASKA AIR REFUND"}
+    checks:
+      # Same amount as the Zelle to Jordan the day before, but it's a refund.
+      - {path: "transactions[0].kind", expect: refund}
+      - {path: "transactions[0].direction", expect: in}
+
+  - id: zelle_people_count
+    question: How much did I send to and get from people over Zelle in October?
+    tool: search_transactions
+    args: {start: "2026-10-01", end: "2026-10-31", query: "ZELLE"}
+    checks:
+      - {path: totals.matches, expect: 2}
+      - {path: "transactions[date=2026-10-22].kind", expect: income}
+      - {path: "transactions[date=2026-10-17].kind", expect: spend}
+
+  - id: unlinked_card_payment_is_spend
+    question: What did I pay toward my Apple Card?
+    tool: search_transactions
+    args: {start: "2026-09-01", end: "2026-11-30", query: "APPLECARD"}
+    checks:
+      - {path: totals.net_spend_usd, expect: 60.00}
+      - {path: "transactions[0].kind", expect: spend}
+
+  - id: venmo_cashout_is_transfer
+    question: Did my Venmo cash-out count as income?
+    tool: search_transactions
+    args: {start: "2026-11-01", end: "2026-11-30", query: "VENMO CASHOUT", include_transfers: true}
+    checks:
+      - {path: "transactions[0].kind", expect: transfer}
+      - {path: "transactions[0].transfer.rule", expect: p2p}
+
+  - id: fidelity_contribution
+    question: How much did I put into Fidelity?
+    tool: search_transactions
+    args: {start: "2026-09-01", end: "2026-11-30", query: "FID BKG"}
+    checks:
+      - {path: totals.matches, expect: 1}
+      - {path: "transactions[0].kind", expect: investment}
+      - {path: "transactions[0].amount_usd", expect: 500.00}
+      - {path: totals.net_spend_usd, expect: 0.00}
+
+  - id: venmo_reimbursement_flagged
+    question: Did anyone pay me back?
+    tool: search_transactions
+    args: {start: "2026-11-01", end: "2026-11-30", account_id: 4}
+    checks:
+      - {path: totals.possible_reimbursements_usd, expect: 45.00}
+      - {path: "transactions[0].possible_reimbursement", expect: true}
+
+  - id: big_purchases
+    question: What were my purchases over $100 in October?
+    tool: search_transactions
+    args: {start: "2026-10-01", end: "2026-10-31", min_usd: 100, account_id: 3}
+    checks:
+      # card only: flight 420 and its 120 refund (card payment is a transfer)
+      - {path: totals.matches, expect: 2}
+      - {path: totals.money_out_usd, expect: 420.00}
+
+  # --- Can I afford it? (forecast_cash) ---------------------------------------
+  # Cash now: checking 6,100 + savings 11,000 + Venmo 0 = 17,100.
+  # Everyday spending, Sep 1 – Nov 19 (80 days of history), rent excluded
+  # because it's an obligation, pending Lyft excluded: Trader Joe's 80 +
+  # Netflix 3 × 15.49 + flight 420 − refund 120 + Zelle to Jordan 120 +
+  # Apple Card payment 60 + Nopa 90 = 696.47 → 8.705… → 8.71/day (rounded up).
+  # Events: Dec 1 rent −1,500; Dec 15 pay +3,000; Dec 16 card −125.49 (owed
+  # now); Dec 20 flights −600 (approved fact); Jan 1 rent −1,500; Jan 15 pay +3,000.
+  # Lowest: Dec 14 (24 days in) = 17,100 − 1,500 − 24 × 8.71 = 15,390.96.
+  # Floor 14,000 (approved fact) → can spend 1,390.96 today.
+  - id: afford_trip_before_payday
+    question: Can I afford a $1,200 trip on December 10?
+    tool: forecast_cash
+    args: {days: 60, planned_purchase_usd: 1200, purchase_date: "2026-12-10"}
+    checks:
+      - {path: cash_now_usd, expect: 17100.00}
+      - {path: everyday_spending.per_day_usd, expect: 8.71}
+      - {path: everyday_spending.based_on_days, expect: 80}
+      - {path: safety_floor.usd, expect: 14000.00}
+      - {path: lowest.date, expect: "2026-12-14"}
+      - {path: lowest.cash_usd, expect: 15390.96}
+      - {path: can_spend_today_usd, expect: 1390.96}
+      - {path: "events[date=2026-12-16].amount_usd", expect: 125.49}
+      - {path: "events[date=2026-12-20].amount_usd", expect: 600.00}
+      - {path: purchase.stays_above_floor, expect: true}
+      - {path: purchase.room_above_floor_usd, expect: 190.96}  # 15,390.96 − 1,200 − 14,000
+      - {path: purchase.most_you_could_spend_that_day_usd, expect: 1390.96}
+      # Jan 19 (60 days): 17,100 − 1,500 + 3,000 − 125.49 − 600 − 1,500 + 3,000 − 60 × 8.71
+      - {path: end_cash_usd, expect: 18851.91}
+
+  - id: cannot_afford_bigger_trip
+    question: What about $2,000 on December 10?
+    tool: forecast_cash
+    args: {days: 60, planned_purchase_usd: 2000, purchase_date: "2026-12-10"}
+    checks:
+      - {path: purchase.stays_above_floor, expect: false}
+      - {path: purchase.lowest_with_purchase.date, expect: "2026-12-14"}
+      - {path: purchase.room_above_floor_usd, expect: -609.04}  # 15,390.96 − 2,000 − 14,000
+
+  - id: afford_after_payday
+    question: Could I spend $1,200 on January 16 instead?
+    tool: forecast_cash
+    args: {days: 60, planned_purchase_usd: 1200, purchase_date: "2027-01-16"}
+    checks:
+      # Dec 14 stays the low point; from Jan 16 on the lowest is Jan 19
+      # (18,851.91), so up to 4,851.91 could go out that day.
+      - {path: purchase.stays_above_floor, expect: true}
+      - {path: purchase.lowest_with_purchase.date, expect: "2026-12-14"}
+      - {path: purchase.most_you_could_spend_that_day_usd, expect: 4851.91}
+
+  - id: upcoming_bills_and_pay
+    question: What bills and pay are coming up in the next month?
+    tool: upcoming_obligations
+    args: {days: 30}
+    checks:
+      # Dec 1 rent 1,500 + Dec 16 card 125.49 out; Dec 15 pay 3,000 in.
+      - {path: money_out_usd, expect: 1625.49}
+      - {path: money_in_usd, expect: 3000.00}
+      - {path: next_income.date, expect: "2026-12-15"}
+      - {path: money_out_before_next_income_usd, expect: 1500.00}
+      - {path: "items[type=card payment].date", expect: "2026-12-16"}
+      - {path: cards_without_a_due_date, expect: []}
+
+  # --- Investments -------------------------------------------------------------
+  - id: portfolio_value_and_gain
+    question: What are my investments worth, and am I up?
+    tool: get_holdings
+    checks:
+      # Latest snapshot (Nov 20): VTI 375 + SPAXX 165 = 540; gain 375 − 340 = 35
+      # (cash has no gain), 35 / 340 = 10.29%.
+      - {path: total_value_usd, expect: 540.00}
+      - {path: unrealized_gain_usd, expect: 35.00}
+      - {path: unrealized_gain_pct, expect: 10.29}
+      - {path: "positions[ticker=VTI].quantity", expect: 1.25}
+      - {path: "accounts[holdings_date=2026-11-20].reported_balance_usd", expect: 540.00}
+
+  - id: portfolio_allocation
+    question: How is my portfolio split between stocks and cash?
+    tool: get_holdings
+    checks:
+      - {path: "allocation[type=etf].pct", expect: 69.44}  # 375 / 540
+      - {path: "allocation[type=cash].value_usd", expect: 165.00}
+
+  - id: investment_activity
+    question: How much did I put into my brokerage this year, and what did it pay?
+    tool: get_holdings
+    checks:
+      # The SPAXX sweep buy (2.75) is cash moving inside the account: not a buy.
+      - {path: activity_last_12_months.money_added_usd, expect: 500.00}
+      - {path: activity_last_12_months.bought_usd, expect: 340.00}
+      - {path: activity_last_12_months.dividends_and_interest_usd, expect: 2.75}
+      - {path: activity_last_12_months.transactions, expect: 4}
+
+  # --- Edits the owner asks for (keep these last: their changes stay) -----------
+  # Rent goes from 1,500 to 1,600, from Dec 1. The Dec 14 low point drops by
+  # 100 to 15,290.96; the trip leaves 15,290.96 − 1,200 − 14,000 = 90.96.
+  - id: rent_went_up_then_afford
+    question: My rent went up to $1,600. Can I still afford the $1,200 trip on Dec 10?
+    before:
+      - tool: set_obligation
+        args:
+          obligation_id:
+            from: {tool: upcoming_obligations, args: {days: 30}, path: "items[type=rent].obligation_id"}
+          amount_usd: 1600
+          owner_request: "My rent went up to $1,600."
+    tool: forecast_cash
+    args: {days: 60, planned_purchase_usd: 1200, purchase_date: "2026-12-10"}
+    checks:
+      - {path: "events[date=2026-12-01].amount_usd", expect: 1600.00}
+      - {path: lowest.date, expect: "2026-12-14"}
+      - {path: lowest.cash_usd, expect: 15290.96}
+      - {path: can_spend_today_usd, expect: 1290.96}
+      - {path: purchase.stays_above_floor, expect: true}
+      - {path: purchase.room_above_floor_usd, expect: 90.96}

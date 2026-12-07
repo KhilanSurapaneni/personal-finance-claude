@@ -1,0 +1,67 @@
+# Bank-specific text patterns for the ledger rules (common/ledger_rules.py).
+#
+# These are the built-in defaults. To change them: copy this file (e.g. to
+# ledger_rules.toml, which is git-ignored), edit it, and set
+#   LEDGER_RULES_FILE=ledger_rules.toml
+# in .env. A key you leave out keeps its default; a key you include replaces
+# that whole list. Patterns are Python regexes matched against the upper-cased
+# "merchant + description" of each transaction; use single quotes so
+# backslashes stay literal. After a change, run `sync.cli sync` (or wait for the
+# next scheduled run): the rules re-run over the whole ledger.
+
+[card_payments]
+# Issuer names that, followed by a payment word (PAYMENT, PMT, AUTOPAY, ...),
+# mark money moving to a credit card as a card payment.
+issuers = [
+    'CAPITAL\s*ONE',
+    'DISCOVER',
+    'APPLECARD',
+    'APPLE\s+CARD',
+    'CHASE',
+    'CITI',
+    'AMEX',
+    'AMERICAN\s+EXPRESS',
+    'BARCLAYCARD',
+    'WELLS\s+FARGO',
+    'SYNCHRONY',
+    'BK\s+OF\s+AMER',
+    'BANK\s+OF\s+AMERICA',
+]
+# Phrases that mark a card payment on their own.
+phrases = [
+    '\bAPPLECARD\s+GSBANK\b',
+    '\bBA\s+ELECTRONIC\s+PAYMENT\b',
+    '\bCHASE\s+CREDIT\s+CRD\b',
+    '\bPAYMENT\s*[-,]?\s*THANK\s*YOU\b',
+    '\bAUTOMATIC\s+PAYMENT\b',
+    '\bAUTOPAY\s+PAYMENT\b',
+    '\bCREDIT\s+CARD\s+\d{0,4}\s*PAYMENT\b',
+]
+
+[p2p]
+# P2P payment apps, as plain upper-case words. An institution whose name
+# contains one is treated as a wallet; a bank or card debit mentioning one may
+# have funded a payment in that wallet.
+wallets = [
+    'VENMO',
+    'PAYPAL',
+]
+# Bank-side descriptions of money moving to or from a wallet.
+bank_transfers = [
+    '\bVENMO\b',
+    '\bPAYPAL\s+INST\s+XFER\b',
+    '\bPAYPAL\s+TRANSFER\b',
+]
+# Wallet-side descriptions of moving the balance out to a bank.
+cashouts = [
+    '^(?:STANDARD|INSTANT)\s+TRANSFER\b',
+    '\bMONEY\s+TRANSFER\s+TO\b',
+    '\bTRANSFER\s+TO\s+BANK\b',
+]
+
+[brokerage]
+# Brokerage names that mark a bank outflow as an investment contribution.
+names = [
+    '\bFIDELITY\b',
+    '\bFID\s+BKG\s+SVC\b',
+]

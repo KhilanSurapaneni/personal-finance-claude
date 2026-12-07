@@ -1,0 +1,183 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Los_Angeles
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Lint
+        run: uv run ruff check . && uv run ruff format --check .
+
+      - name: Type-check
+        run: uv run mypy
+
+      - name: Detect secrets
+        run: git ls-files -z | grep -zvE '^(uv.lock|web/pnpm-lock.yaml)$' | xargs -0 uv run detect-secrets-hook --baseline .secrets.baseline
+
+      - name: Unit tests
+        run: uv run pytest --cov --cov-report=term-missing
+
+      - name: Golden evals (fixture data)
+        run: uv run python -m evals.run_evals
+
+      - name: Golden evals (demo data)
+        run: uv run python -m evals.run_evals --demo
+
+      - name: Demo builds from a clean clone
+        run: uv run python -m demo --no-serve
+
+  integration:
+    # Plaid Sandbox tests (CLAUDE.md §10). They need Sandbox keys as repository
+    # secrets; without them (forks, pull requests from forks) every test skips
+    # and the job still passes. Sandbox keys only: never Production.
+    runs-on: ubuntu-latest
+    env:
+      TZ: America/Los_Angeles
+      PLAID_SANDBOX_CLIENT_ID: ${{ secrets.PLAID_SANDBOX_CLIENT_ID }}
+      PLAID_SANDBOX_SECRET: ${{ secrets.PLAID_SANDBOX_SECRET }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install
+        run: uv sync --locked
+
+      - name: Plaid Sandbox tests (skipped without keys)
+        run: |
+          if [ -z "$PLAID_SANDBOX_CLIENT_ID" ]; then
+            echo "::notice::No Plaid Sandbox keys in this repository's secrets: integration tests are skipped."
+          fi
+          uv run pytest -m integration
+
+  secrets:
+    # Secrets in any commit (Phase 6a, chunk 39). The personal-data scan needs the
+    # owner's private denylist, so it runs on the owner's machine, not here.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # every commit, not just the last
+
+      - name: Gitleaks (full history)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+
+  web:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4  # version comes from web/package.json "packageManager"
+        with:
+          package_json_file: web/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type-check
+        run: pnpm check
+
+      - name: Unit tests
+        run: pnpm test
+
+      - name: Build
+        run: pnpm build
+
+  docker:
+    # The Docker path (Phase 6a, chunk 44): images for amd64 and arm64, the
+    # Compose file, and a smoke test of the image on a read-only filesystem.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Compose file is valid
+        env:
+          FINANCE_DATA: /tmp/finance-data
+          SOPS_AGE_KEY_FILE_HOST: /dev/null
+          CLOUDFLARED_DIR: /tmp
+        run: docker compose -f deploy/docker-compose.yml --profile dashboard config --quiet
+
+      - name: Build linux/amd64 + linux/arm64
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Load linux/amd64 for the smoke test
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: deploy/Dockerfile
+          platforms: linux/amd64
+          load: true
+          tags: personal-finance:ci
+          cache-from: type=gha
+
+      - name: Smoke test (sandbox data, read-only root filesystem)
+        run: |
+          set -eu
+          mkdir -m 777 /tmp/finance-data
+          run() {
+            docker run --rm --read-only --tmpfs /tmp --cap-drop ALL \
+              --security-opt no-new-privileges:true \
+              -e PLAID_ENV=sandbox -e DATABASE_URL=sqlite:////data/sandbox.db \
+              -v /tmp/finance-data:/data personal-finance:ci "$@"
+          }
+          run id -u | grep -qx 10001
+          run sops --version
+          run python -m sync.cli db upgrade
+          docker run -d --name api --read-only --tmpfs /tmp --cap-drop ALL \
+            -e PLAID_ENV=sandbox -e DATABASE_URL=sqlite:////data/sandbox.db \
+            -v /tmp/finance-data:/data personal-finance:ci python -m api --port 8766
+          for i in $(seq 1 30); do
+            docker exec api python -c "import urllib.request as u; u.urlopen('http://127.0.0.1:8766/api/health', timeout=2)" && break
+            sleep 1
+          done
+          docker exec api python -c "import urllib.request as u; assert b'<html' in u.urlopen('http://127.0.0.1:8766/', timeout=5).read()"
+          docker rm -f api

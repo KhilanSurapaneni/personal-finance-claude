@@ -1,0 +1,49 @@
+# Private: this install's owner decisions and progress (the public spec is CLAUDE.md)
+CLAUDE.local.md
+# The owner's own ledger rules (start from ledger_rules.example.toml)
+ledger_rules.toml
+
+# Python / tooling
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Secrets — never commit
+.env
+.env.*
+!.env.example
+*.age
+secrets/
+# Exported or file-backend secrets (sync.cli secrets export; SECRETS_FILE)
+secrets*.json
+# Docker data folder: database, backups, secrets file, Tailscale state
+/data/
+
+# Databases and backups — never commit
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite
+*.sqlite3
+backups/
+*.bak
+
+# Owner-maintained real golden evals
+evals/golden_real.yaml
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+
+# Dashboard frontend (web/)
+node_modules/
+web/build/
+web/.svelte-kit/
